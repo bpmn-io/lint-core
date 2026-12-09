@@ -222,6 +222,169 @@ describe('linter', function() {
   });
 
 
+  describe('#lint (interruptible)', function() {
+
+    const Linter = createLinter({ name: 'foolint' });
+
+    const root = {
+      $type: 'foo:Root',
+      id: 'Root',
+      $descriptor: { properties: [] }
+    };
+
+    const config = {
+      rules: {
+        'a': 'error',
+        'b': 'warn'
+      }
+    };
+
+    function createRuleLinter(rules) {
+      return new Linter({
+        resolver: {
+          resolveRule(pkg, ruleName) {
+            return () => rules[ruleName];
+          },
+          resolveConfig() {}
+        }
+      });
+    }
+
+    const reportingRule = (message) => ({
+      check(node, reporter) {
+        reporter.report(node.id, message);
+      }
+    });
+
+
+    it('should lint like #lint', async function() {
+
+      // given
+      const linter = createRuleLinter({
+        a: reportingRule('A'),
+        b: reportingRule('B')
+      });
+
+      const expected = await linter.lint(root, config);
+
+      // when
+      const results = await linter.lint(root, config, { timeSlice: 0, yieldToMain: () => Promise.resolve() });
+
+      // then
+      expect(results).to.eql(expected);
+    });
+
+
+    it('should yield once a slice is used up', async function() {
+
+      // given
+      const linter = createRuleLinter({
+        a: reportingRule('A'),
+        b: reportingRule('B')
+      });
+
+      const yieldToMain = sinonFreeSpy(() => Promise.resolve());
+
+      // when
+      await linter.lint(root, config, { timeSlice: 0, yieldToMain });
+
+      // then
+      expect(yieldToMain.calls).to.eql(2);
+    });
+
+
+    it('should not yield within a slice', async function() {
+
+      // given
+      const linter = createRuleLinter({
+        a: reportingRule('A'),
+        b: reportingRule('B')
+      });
+
+      const yieldToMain = sinonFreeSpy(() => Promise.resolve());
+
+      // when
+      await linter.lint(root, config, { timeSlice: 10000, yieldToMain });
+
+      // then
+      expect(yieldToMain.calls).to.eql(0);
+    });
+
+
+    it('should stop once aborted', async function() {
+
+      // given
+      const controller = new AbortController();
+
+      const checked = [];
+
+      const linter = createRuleLinter({
+        a: { check() { checked.push('a'); } },
+        b: { check() { checked.push('b'); } }
+      });
+
+      const yieldToMain = () => {
+        controller.abort(new Error('aborted'));
+
+        return Promise.resolve();
+      };
+
+      // when
+      const error = await linter.lint(root, config, {
+        signal: controller.signal,
+        timeSlice: 0,
+        yieldToMain
+      }).catch(error => error);
+
+      // then
+      expect(error.message).to.eql('aborted');
+      expect(checked).to.eql([ 'a' ]);
+    });
+
+
+    it('should not start if already aborted', async function() {
+
+      // given
+      const controller = new AbortController();
+
+      controller.abort(new Error('aborted'));
+
+      const linter = createRuleLinter({
+        a: reportingRule('A'),
+        b: reportingRule('B')
+      });
+
+      // when
+      const error = await linter.lint(root, config, {
+        signal: controller.signal
+      }).catch(error => error);
+
+      // then
+      expect(error.message).to.eql('aborted');
+    });
+
+
+    it('should report rule error', async function() {
+
+      // given
+      const linter = createRuleLinter({
+        a: { check() { throw new Error('broken'); } },
+        b: reportingRule('B')
+      });
+
+      // when
+      const results = await linter.lint(root, config, { timeSlice: 0, yieldToMain: () => Promise.resolve() });
+
+      // then
+      expect(results).to.eql({
+        a: [ { message: 'broken', category: 'rule-error' } ],
+        b: [ { id: 'Root', message: 'B', meta: undefined, category: 'warn' } ]
+      });
+    });
+
+  });
+
+
   describe('plugin prefix', function() {
 
     it('should be configurable', function() {
@@ -264,3 +427,18 @@ describe('linter', function() {
   });
 
 });
+
+
+// helpers //////////
+
+function sinonFreeSpy(fn) {
+  const spy = (...args) => {
+    spy.calls++;
+
+    return fn(...args);
+  };
+
+  spy.calls = 0;
+
+  return spy;
+}

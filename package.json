@@ -8,6 +8,7 @@
     "./lib/linter": "./lib/linter.js",
     "./lib/cli": "./lib/cli.js",
     "./lib/traverse": "./lib/traverse.js",
+    "./lib/traverse-steps": "./lib/traverse-steps.js",
     "./lib/test-rule": "./lib/test-rule.js",
     "./lib/resolver/node-resolver": "./lib/resolver/node-resolver.js",
     "./lib/resolver/static-resolver": "./lib/resolver/static-resolver.js",
