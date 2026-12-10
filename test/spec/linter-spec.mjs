@@ -256,6 +256,28 @@ describe('linter', function() {
       }
     });
 
+    let scheduler, yields, onYield;
+
+    beforeEach(function() {
+      scheduler = globalThis.scheduler;
+
+      yields = 0;
+      onYield = () => {};
+
+      globalThis.scheduler = {
+        yield() {
+          yields++;
+          onYield();
+
+          return Promise.resolve();
+        }
+      };
+    });
+
+    afterEach(function() {
+      globalThis.scheduler = scheduler;
+    });
+
 
     it('should lint like #lint', async function() {
 
@@ -268,7 +290,7 @@ describe('linter', function() {
       const expected = await linter.lint(root, config);
 
       // when
-      const results = await linter.lint(root, config, { timeSlice: 0, yieldToMain: () => Promise.resolve() });
+      const results = await linter.lint(root, config, { timeSlice: 0 });
 
       // then
       expect(results).to.eql(expected);
@@ -283,13 +305,11 @@ describe('linter', function() {
         b: reportingRule('B')
       });
 
-      const yieldToMain = sinonFreeSpy(() => Promise.resolve());
-
       // when
-      await linter.lint(root, config, { timeSlice: 0, yieldToMain });
+      await linter.lint(root, config, { timeSlice: 0 });
 
       // then
-      expect(yieldToMain.calls).to.eql(2);
+      expect(yields).to.eql(2);
     });
 
 
@@ -301,13 +321,35 @@ describe('linter', function() {
         b: reportingRule('B')
       });
 
-      const yieldToMain = sinonFreeSpy(() => Promise.resolve());
-
       // when
-      await linter.lint(root, config, { timeSlice: 10000, yieldToMain });
+      await linter.lint(root, config, { timeSlice: 10000 });
 
       // then
-      expect(yieldToMain.calls).to.eql(0);
+      expect(yields).to.eql(0);
+    });
+
+
+    it('should not yield without options', async function() {
+
+      // given
+      const slowRule = {
+        check() {
+          const end = performance.now() + 10;
+
+          while (performance.now() < end);
+        }
+      };
+
+      const linter = createRuleLinter({
+        a: slowRule,
+        b: slowRule
+      });
+
+      // when
+      await linter.lint(root, config);
+
+      // then
+      expect(yields).to.eql(0);
     });
 
 
@@ -323,17 +365,12 @@ describe('linter', function() {
         b: { check() { checked.push('b'); } }
       });
 
-      const yieldToMain = () => {
-        controller.abort(new Error('aborted'));
-
-        return Promise.resolve();
-      };
+      onYield = () => controller.abort(new Error('aborted'));
 
       // when
       const error = await linter.lint(root, config, {
         signal: controller.signal,
-        timeSlice: 0,
-        yieldToMain
+        timeSlice: 0
       }).catch(error => error);
 
       // then
@@ -373,7 +410,26 @@ describe('linter', function() {
       });
 
       // when
-      const results = await linter.lint(root, config, { timeSlice: 0, yieldToMain: () => Promise.resolve() });
+      const results = await linter.lint(root, config, { timeSlice: 0 });
+
+      // then
+      expect(results).to.eql({
+        a: [ { message: 'broken', category: 'rule-error' } ],
+        b: [ { id: 'Root', message: 'B', meta: undefined, category: 'warn' } ]
+      });
+    });
+
+
+    it('should report rule error after yield', async function() {
+
+      // given
+      const linter = createRuleLinter({
+        a: { check: { enter() {}, leave() { throw new Error('broken'); } } },
+        b: reportingRule('B')
+      });
+
+      // when
+      const results = await linter.lint(root, config, { timeSlice: 0 });
 
       // then
       expect(results).to.eql({
@@ -428,17 +484,3 @@ describe('linter', function() {
 
 });
 
-
-// helpers //////////
-
-function sinonFreeSpy(fn) {
-  const spy = (...args) => {
-    spy.calls++;
-
-    return fn(...args);
-  };
-
-  spy.calls = 0;
-
-  return spy;
-}

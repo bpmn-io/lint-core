@@ -1,5 +1,7 @@
 import traverse from '../../lib/traverse.js';
 
+const { traverseSteps } = traverse;
+
 import {
   expect,
   createModdle,
@@ -419,6 +421,36 @@ describe('traverse', function() {
         'bpmn:Definitions#Definitions - leave'
       ]);
     });
+  });
+
+
+  describe('steps', function() {
+
+    it('should pause after each visitor call', async function() {
+
+      // given
+      const {
+        root
+      } = await readModdle(__dirname + '/process-diagram.bpmn');
+
+      const {
+        nodes,
+        log
+      } = createLogger([ 'enter', 'leave' ]);
+
+      const steps = traverseSteps(root, log);
+
+      // when
+      const pauses = [];
+
+      while (!steps.next().done) {
+        pauses.push(nodes.length);
+      }
+
+      // then
+      expect(pauses).to.eql(nodes.map((_, index) => index + 1));
+    });
+
   });
 
 });
